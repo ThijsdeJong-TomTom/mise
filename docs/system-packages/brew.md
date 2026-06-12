@@ -92,9 +92,12 @@ bottles for other platforms but not yours. Building from source means
 evaluating the formula's Ruby, which only Homebrew itself can do — so for
 those formulae mise delegates the install to a real `brew` executable: the
 one at the canonical prefix if Homebrew is installed there, otherwise
-whatever `brew` is on `PATH`. brew resolves its own dependency closure for
-that formula (including build dependencies) and writes the same kegs and
-receipts mise's status checks read.
+whatever `brew` is on `PATH`. Since brew derives its install prefix from its
+own location, a `brew` rooted somewhere other than the canonical prefix
+would install kegs where mise never looks — mise verifies candidates with
+`brew --prefix` and ignores ones that don't match. brew resolves its own
+dependency closure for that formula (including build dependencies) and
+writes the same kegs and receipts mise's status checks read.
 
 Everything else in the batch is still poured natively; only the formulae
 without a usable bottle go through `brew install`. If a source build is

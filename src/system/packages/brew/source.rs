@@ -32,14 +32,50 @@ pub fn missing_bottle_reason(formula: &Formula) -> String {
     }
 }
 
-/// A `brew` executable able to build formulae from source: a real Homebrew
-/// living at the canonical prefix, or whatever `brew` is on PATH.
+/// A `brew` executable able to build formulae into the canonical prefix: a
+/// real Homebrew living at the prefix, or a `brew` on PATH. brew derives its
+/// prefix from its own install location (the HOMEBREW_PREFIX env var cannot
+/// redirect it), so a brew rooted elsewhere would install kegs where mise
+/// never looks — candidates are verified via `brew --prefix` and rejected
+/// when their prefix is not the canonical one.
 pub fn brew_bin() -> Option<PathBuf> {
-    let in_prefix = prefix::prefix().join("bin").join("brew");
-    if in_prefix.exists() {
-        return Some(in_prefix);
+    let want = prefix::prefix();
+    let mut candidates = vec![want.join("bin").join("brew")];
+    if let Some(on_path) = crate::file::which("brew") {
+        candidates.push(on_path);
     }
-    crate::file::which("brew")
+    candidates.dedup();
+    for brew in candidates {
+        if !brew.exists() {
+            continue;
+        }
+        let Some(reported) = brew_prefix(&brew) else {
+            warn!("brew: ignoring {} — `--prefix` failed", brew.display());
+            continue;
+        };
+        if same_path(&reported, &want) {
+            return Some(brew);
+        }
+        warn!(
+            "brew: ignoring {} — its prefix {} is not {}",
+            brew.display(),
+            reported.display(),
+            want.display(),
+        );
+    }
+    None
+}
+
+fn brew_prefix(brew: &Path) -> Option<PathBuf> {
+    crate::cmd::cmd(brew, ["--prefix"])
+        .read()
+        .ok()
+        .map(|out| PathBuf::from(out.trim()))
+}
+
+/// equal paths, or paths that resolve to the same place through symlinks
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 pub fn install_args(name: &str) -> Vec<String> {
@@ -123,6 +159,27 @@ mod tests {
             missing_bottle_reason(&formula(&["x86_64_linux", "arm64_sonoma"])),
             "bottles exist only for: arm64_sonoma, x86_64_linux"
         );
+    }
+
+    #[test]
+    fn test_same_path() {
+        assert!(same_path(
+            Path::new("/opt/homebrew"),
+            Path::new("/opt/homebrew")
+        ));
+        // nonexistent paths can't be canonicalized, so different spellings
+        // don't match
+        assert!(!same_path(
+            Path::new("/nonexistent/homebrew"),
+            Path::new("/nonexistent/other")
+        ));
+        // symlinks resolve to the same place
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let link = dir.path().join("link");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(same_path(&link, &real));
     }
 
     #[test]
