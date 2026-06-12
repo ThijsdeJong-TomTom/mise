@@ -121,7 +121,10 @@ impl BrewManager {
                 } else {
                     miseprintln!(
                         "{} {} ({origin}, {})",
-                        brew_bin.as_ref().unwrap().display(),
+                        brew_bin
+                            .as_deref()
+                            .expect("checked above: brew is required when a formula has no bottle")
+                            .display(),
                         source::install_args(&rf.formula.name).join(" "),
                         source::missing_bottle_reason(&rf.formula),
                     );
@@ -166,12 +169,18 @@ impl BrewManager {
                     .await
                 }
                 None => {
+                    let brew = brew_bin
+                        .as_deref()
+                        .expect("checked above: brew is required when a formula has no bottle");
                     pr.set_message("build from source".to_string());
-                    source::build(brew_bin.as_ref().unwrap(), name, &*pr).and_then(|()| {
-                        // brew exits 0 without installing anything in some
-                        // cases (e.g. "already installed, just not linked") —
-                        // only a linked keg counts, and brew's keg is the
-                        // source of truth for the version it built
+                    // CmdLineRunner::execute blocks, and a source build can
+                    // run for many minutes — keep the worker thread usable
+                    tokio::task::block_in_place(|| source::build(brew, name, &*pr)).and_then(|()| {
+                        // brew exits 0 without installing anything in
+                        // some cases (e.g. "already installed, just not
+                        // linked") — only a linked keg counts, and brew's
+                        // keg is the source of truth for the version it
+                        // built
                         pour::linked_version(name).ok_or_else(|| {
                             eyre!(
                                 "`brew install {name}` finished but {} does not resolve to a keg",
