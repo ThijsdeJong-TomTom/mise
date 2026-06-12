@@ -4,14 +4,19 @@
 //! (/opt/homebrew on arm64 macOS, /home/linuxbrew/.linuxbrew on Linux) —
 //! fetching metadata from formulae.brew.sh, downloading bottles from
 //! ghcr.io, and doing the same relocation/codesigning work `brew` does at
-//! pour time. mise never shells out to brew; the receipts it writes are
-//! brew-compatible, so a real Homebrew sees mise-poured kegs as its own.
+//! pour time. mise never shells out to brew to pour a bottle; the receipts
+//! it writes are brew-compatible, so a real Homebrew sees mise-poured kegs
+//! as its own.
+//!
+//! The one exception is formulae without a usable bottle: building from
+//! source means evaluating the formula's Ruby, so those installs are
+//! delegated to a real `brew` executable when one is present (see source.rs).
 //!
 //! Scope: formulae only. Taps require evaluating Ruby and are unsupported;
 //! casks and services are not implemented.
 
 use async_trait::async_trait;
-use eyre::bail;
+use eyre::{bail, eyre};
 
 use super::{InstallOpts, PackageRequest, PackageState, PackageStatus, SystemPackageManager};
 use crate::result::Result;
@@ -26,6 +31,7 @@ mod pour;
 mod prefix;
 mod relocate;
 mod resolve;
+mod source;
 mod state;
 mod tag;
 
@@ -72,19 +78,54 @@ impl BrewManager {
             info!("brew: all formulae already poured");
             return Ok(());
         }
+        // formulae without a usable bottle can only be installed by building
+        // from source — evaluating the formula's Ruby — which needs a real brew
+        let source_builds: Vec<_> = to_pour
+            .iter()
+            .filter(|rf| !source::has_bottle(&rf.formula))
+            .collect();
+        let brew_bin = if source_builds.is_empty() {
+            None
+        } else {
+            match source::brew_bin() {
+                Some(bin) => Some(bin),
+                None => bail!(
+                    "these formulae have no bottle for this machine and must be built from \
+                     source, which requires Homebrew (https://brew.sh):\n{}",
+                    source_builds
+                        .iter()
+                        .map(|rf| format!(
+                            "  {} ({})",
+                            rf.formula.name,
+                            source::missing_bottle_reason(&rf.formula)
+                        ))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+            }
+        };
         if opts.dry_run {
             prefix::bootstrap(true)?;
             for rf in &to_pour {
-                miseprintln!(
-                    "pour {}/{} ({})",
-                    rf.formula.name,
-                    rf.formula.pkg_version()?,
-                    if rf.on_request {
-                        "requested"
-                    } else {
-                        "dependency"
-                    },
-                );
+                let origin = if rf.on_request {
+                    "requested"
+                } else {
+                    "dependency"
+                };
+                if source::has_bottle(&rf.formula) {
+                    miseprintln!(
+                        "pour {}/{} ({origin})",
+                        rf.formula.name,
+                        rf.formula.pkg_version()?,
+                    );
+                } else {
+                    miseprintln!(
+                        "{} {} ({origin}, {})",
+                        brew_bin.as_ref().unwrap().display(),
+                        source::install_args(&rf.formula.name).join(" "),
+                        source::missing_bottle_reason(&rf.formula),
+                    );
+                }
             }
             return Ok(());
         }
@@ -97,33 +138,59 @@ impl BrewManager {
         }
         prefix::bootstrap(false)?;
         prefix::setup_linux_runtime()?;
+        if let Some(brew) = &brew_bin {
+            info!(
+                "brew: building from source via {} (no bottle for this machine): {}",
+                brew.display(),
+                source_builds
+                    .iter()
+                    .map(|rf| rf.formula.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+        }
         let mpr = MultiProgressReport::get();
         let mut ledger = state::Ledger::load();
         for rf in &to_pour {
             let name = &rf.formula.name;
             let pkg_version = rf.formula.pkg_version()?;
-            let Some(files) = rf.formula.bottle_files() else {
-                bail!("{name} has no bottles (source-only formulae are unsupported)");
-            };
-            let Some((tag, bottle)) = tag::select(files) else {
-                bail!(
-                    "{name} has no bottle for this machine (available: {})",
-                    files.keys().cloned().collect::<Vec<_>>().join(", "),
-                );
-            };
             let pr: Box<dyn SingleReport> = mpr.add(&format!("brew:{name}"));
-            let poured = async {
-                let tarball = fetch::fetch_bottle(name, &pkg_version, bottle, Some(&*pr)).await?;
-                pour::pour(rf, &tag, bottle, &tarball, &closure, &*pr).await
-            }
-            .await;
-            if let Err(err) = poured {
-                pr.finish_with_icon("failed".to_string(), ProgressIcon::Error);
-                return Err(err);
-            }
-            ledger.record(name, &pkg_version, rf.on_request);
+            let installed = match rf.formula.bottle_files().and_then(tag::select) {
+                Some((tag, bottle)) => {
+                    async {
+                        let tarball =
+                            fetch::fetch_bottle(name, &pkg_version, bottle, Some(&*pr)).await?;
+                        pour::pour(rf, &tag, bottle, &tarball, &closure, &*pr).await?;
+                        Ok(pkg_version.clone())
+                    }
+                    .await
+                }
+                None => {
+                    pr.set_message("build from source".to_string());
+                    source::build(brew_bin.as_ref().unwrap(), name, &*pr).and_then(|()| {
+                        // brew exits 0 without installing anything in some
+                        // cases (e.g. "already installed, just not linked") —
+                        // only a linked keg counts, and brew's keg is the
+                        // source of truth for the version it built
+                        pour::linked_version(name).ok_or_else(|| {
+                            eyre!(
+                                "`brew install {name}` finished but {} does not resolve to a keg",
+                                prefix::prefix().join("opt").join(name).display(),
+                            )
+                        })
+                    })
+                }
+            };
+            let version = match installed {
+                Ok(version) => version,
+                Err(err) => {
+                    pr.finish_with_icon("failed".to_string(), ProgressIcon::Error);
+                    return Err(err);
+                }
+            };
+            ledger.record(name, &version, rf.on_request);
             ledger.save()?;
-            pr.finish_with_message(pkg_version.clone());
+            pr.finish_with_message(version);
         }
         // a glibc poured in this run repoints <prefix>/lib/ld.so at it
         prefix::setup_linux_runtime()?;

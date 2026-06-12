@@ -15,7 +15,9 @@ into the canonical Homebrew prefix — `/opt/homebrew` on arm64 macOS,
 formulae.brew.sh API, resolves the runtime dependency closure, downloads
 prebuilt bottles from ghcr.io (verifying sha256 checksums), and performs the
 same relocation, code-signing, and linking work `brew` does when pouring a
-bottle. mise never shells out to `brew`.
+bottle. mise never shells out to `brew` to pour a bottle — the only time a
+real `brew` is used is to build a formula that has no bottle for your
+machine (see [Source formulae](#source-formulae)).
 
 This exists because shared-library packages — postgres, ffmpeg, imagemagick,
 php — fundamentally can't be served by mise's per-project backends like
@@ -32,8 +34,9 @@ what makes them work.
 | Linux arm64                 | `/home/linuxbrew/.linuxbrew` |
 
 Intel macs are not supported — the `brew` manager reports itself unavailable
-there. On Linux, formulae without a bottle for your architecture fail with a
-clear error (arm64 Linux bottles exist for most but not all of homebrew/core).
+there. On Linux, formulae without a bottle for your architecture are built
+from source when a real Homebrew is installed (arm64 Linux bottles exist for
+most but not all of homebrew/core); without one they fail with a clear error.
 
 ## The prefix
 
@@ -82,6 +85,27 @@ For each formula in the dependency closure (dependencies first):
    [keg-only](https://docs.brew.sh/FAQ#what-does-keg-only-mean) formulae get
    the `opt` link but are not linked into the prefix, same as brew.
 
+## Source formulae
+
+A few formulae have no bottle at all (source-only formulae), and some have
+bottles for other platforms but not yours. Building from source means
+evaluating the formula's Ruby, which only Homebrew itself can do — so for
+those formulae mise delegates the install to a real `brew` executable: the
+one at the canonical prefix if Homebrew is installed there, otherwise
+whatever `brew` is on `PATH`. brew resolves its own dependency closure for
+that formula (including build dependencies) and writes the same kegs and
+receipts mise's status checks read.
+
+Everything else in the batch is still poured natively; only the formulae
+without a usable bottle go through `brew install`. If a source build is
+needed and no `brew` executable exists, the install fails up front with the
+list of affected formulae — install [Homebrew](https://brew.sh) or remove
+them from `[system.packages]`.
+
+Note that source builds also need a working toolchain (Xcode Command Line
+Tools on macOS, gcc/glibc headers on Linux), exactly as they would under
+plain Homebrew.
+
 ## Upgrades
 
 `mise system upgrade` re-resolves the configured formulae against the
@@ -97,8 +121,10 @@ operation.
   implemented.
 - **No taps.** Third-party taps are Ruby code that requires Homebrew to
   evaluate; only homebrew/core is supported.
-- **No source builds.** Formulae without a bottle for your platform fail
-  with a clear error.
+- **Source builds require Homebrew.** Formulae without a bottle for your
+  platform are delegated to a real `brew` (see
+  [Source formulae](#source-formulae)); without one installed they fail with
+  a clear error.
 - **Use canonical formula names.** `postgresql@17` is a formula name, not a
   mise version pin — the API's current stable version decides what gets
   installed. Aliases (`postgres`) install correctly but `mise system status`
