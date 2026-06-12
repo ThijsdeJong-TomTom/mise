@@ -4,12 +4,15 @@
 - **Usage**: `mise system <SUBCOMMAND>`
 - **Source code**: [`src/cli/system/mod.rs`](https://github.com/jdx/mise/blob/main/src/cli/system/mod.rs)
 
-[experimental] Manage system packages from `[system.packages]`
+[experimental] Manage system packages from `[system.packages]` and files
+from `[system.files]`
 
 System packages are machine-global packages installed by the OS package
 manager (apt, dnf, pacman) or mise's Homebrew-bottle installer (brew).
-Unlike `[tools]`, they are not version-pinned per-project and are only
-ever installed when explicitly requested with `mise system install`.
+System files are config files (dotfiles) symlinked, copied, or rendered
+to machine-global paths. Unlike `[tools]`, neither is version-pinned
+per-project and both are only ever acted on when explicitly requested
+with `mise system install`.
 
 ## Subcommands
 

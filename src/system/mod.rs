@@ -1,10 +1,11 @@
 //! `[system]` config section: machine-global bootstrapping.
 //!
-//! Currently this is `[system.packages]` — declarative system packages
-//! installed by `mise system install`. These are intentionally not part of
-//! `[tools]`: they're unversioned, machine-global, and managed by the OS
-//! package manager (or mise's own Homebrew-bottle installer), not mise's
-//! per-project toolset.
+//! This is `[system.packages]` — declarative system packages installed by
+//! `mise system install` — and `[system.files]` — declarative config files
+//! (dotfiles) applied by the same command. These are intentionally not part
+//! of `[tools]`: they're unversioned, machine-global, and managed by the OS
+//! package manager (or mise's own Homebrew-bottle installer) or plain
+//! filesystem operations, not mise's per-project toolset.
 
 use std::sync::Arc;
 
@@ -15,6 +16,7 @@ use serde::Deserialize;
 use crate::config::Config;
 use crate::system::packages::{PackageRequest, SystemPackageManager};
 
+pub mod files;
 pub mod packages;
 pub(crate) mod sudo;
 
@@ -26,6 +28,9 @@ pub struct SystemTomlConfig {
     /// pacman, winget, ...) parse fine on older ones.
     #[serde(default)]
     pub packages: IndexMap<String, String>,
+    /// target path -> source (see [`files`])
+    #[serde(default)]
+    pub files: IndexMap<String, files::FileTomlEntry>,
 }
 
 /// Packages for one manager, aggregated across the config hierarchy

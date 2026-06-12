@@ -5,15 +5,17 @@
 - **Aliases**: `i`
 - **Source code**: [`src/cli/system/install.rs`](https://github.com/jdx/mise/blob/main/src/cli/system/install.rs)
 
-Install missing system packages from `[system.packages]`
+Install missing system packages from `[system.packages]` and apply files
+from `[system.files]`
 
 Checks which configured packages are missing and installs them with the
 system package manager. This may elevate with sudo when not running as
-root (see the `system_packages.sudo` setting).
+root (see the `system_packages.sudo` setting). Afterwards, `[system.files]`
+entries that aren't in their desired state are applied.
 
 Packages can also be given explicitly in `manager:package` form (e.g.
 `apt:curl`, `brew:jq`); they are installed whether or not they appear in
-the config.
+the config — files are skipped in that case, as with `--manager`.
 
 ## Arguments
 
@@ -22,6 +24,10 @@ the config.
 Packages in `manager:package` form; defaults to everything configured in [system.packages]
 
 ## Flags
+
+### `-f --force`
+
+Overwrite existing files that conflict with `[system.files]` entries
 
 ### `-m --manager <MANAGER>`
 
