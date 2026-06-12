@@ -1,5 +1,21 @@
 # Changelog
 
+## [2026.6.6](https://github.com/jdx/mise/compare/v2026.6.5..v2026.6.6) - 2026-06-12
+
+### 🚜 Refactor
+
+- **(file)** split extraction helpers and harden format handling by @risu729 in [#10274](https://github.com/jdx/mise/pull/10274)
+
+### ⚡ Performance
+
+- **(versions-host)** fetch version lists from static assets by @jdx in [#10361](https://github.com/jdx/mise/pull/10361)
+
+### 📦 Aqua Registry Updates
+
+#### Updated Packages (1)
+
+- [`oracle.com/sqlcl`](https://github.com/jasonlyle88/sqlcl-releases)
+
 ## [2026.6.5](https://github.com/jdx/mise/compare/v2026.6.4..v2026.6.5) - 2026-06-12
 
 ### 🐛 Bug Fixes
